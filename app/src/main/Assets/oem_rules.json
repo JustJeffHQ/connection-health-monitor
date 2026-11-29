@@ -1,0 +1,104 @@
+{
+  "schema_version": 1,
+  "last_updated": "2026-11-29",
+  "rules": [
+    {
+      "id": "samsung_overlay_hijack",
+      "manufacturer": "samsung",
+      "min_api": 30,
+      "max_api": null,
+      "category": "overlay",
+      "severity": "warn",
+      "title": "System Overlay / Edge Panel Interception",
+      "description": "Samsung Pay, Samsung Pass, or Edge Panels drawing over other apps can intercept focus or steal touch context during an offerwall-to-Play-Store redirect.",
+      "remediation_steps": [
+        "Open Special App Access > Appear on top.",
+        "Tap the three-dot menu and enable 'Show system apps'.",
+        "Toggle off Samsung Pay, Samsung Pass, and Edge Panels during offerwall sessions."
+      ],
+      "deep_link": {
+        "primary_action": "android.settings.action.MANAGE_OVERLAY_PERMISSION",
+        "package_scoped": false,
+        "fallback_action": "android.settings.APPLICATION_SETTINGS"
+      }
+    },
+    {
+      "id": "samsung_gaming_hub_auto_launch",
+      "manufacturer": "samsung",
+      "min_api": 31,
+      "max_api": null,
+      "category": "launcher_wrapper",
+      "severity": "warn",
+      "title": "Samsung Gaming Hub / Game Booster Wrapper",
+      "description": "Launching games inside Samsung Gaming Hub or Instant Plays can wrap the session outside standard Play Store Install Referrer attribution.",
+      "remediation_steps": [
+        "Open Samsung Gaming Hub > Menu > Settings.",
+        "Disable auto-routing or Instant Plays shortcuts.",
+        "Always launch offerwall games directly from the home screen or Play Store after install."
+      ],
+      "deep_link": {
+        "primary_action": "android.settings.APPLICATION_DETAILS_SETTINGS",
+        "target_package": "com.samsung.android.game.gamehome",
+        "package_scoped": true,
+        "fallback_action": "android.settings.APPLICATION_SETTINGS"
+      }
+    },
+    {
+      "id": "generic_default_browser_handoff",
+      "manufacturer": "*",
+      "min_api": 29,
+      "max_api": null,
+      "category": "browser_handoff",
+      "severity": "critical",
+      "title": "In-App WebView vs. Default External Browser",
+      "description": "Opening offerwalls inside standalone GPT apps or restricted custom tabs can drop third-party cookies and strip referrer query strings before reaching Google Play.",
+      "remediation_steps": [
+        "Verify Chrome is set as your default browser app.",
+        "Open offerwall portals directly in mobile Chrome rather than inside a standalone reward app wrapper."
+      ],
+      "deep_link": {
+        "primary_action": "android.settings.MANAGE_DEFAULT_APPS_SETTINGS",
+        "package_scoped": false,
+        "fallback_action": "android.settings.SETTINGS"
+      }
+    },
+    {
+      "id": "generic_private_dns_tracker_block",
+      "manufacturer": "*",
+      "min_api": 28,
+      "max_api": null,
+      "category": "network_dns",
+      "severity": "critical",
+      "title": "Private DNS / Ad-Block Endpoint Filtering",
+      "description": "Custom Private DNS providers (e.g., NextDNS, AdGuard) silently sinkhole MMP attribution hops (AppsFlyer, Adjust, Singular, Branch), causing installs not to track.",
+      "remediation_steps": [
+        "Open Network & Internet > Private DNS.",
+        "Set Private DNS to 'Automatic' or 'Off' before clicking an offer link."
+      ],
+      "deep_link": {
+        "primary_action": "android.settings.WIRELESS_SETTINGS",
+        "package_scoped": false,
+        "fallback_action": "android.settings.SETTINGS"
+      }
+    },
+    {
+      "id": "generic_gaid_opt_out",
+      "manufacturer": "*",
+      "min_api": 28,
+      "max_api": null,
+      "category": "identity_gaid",
+      "severity": "critical",
+      "title": "Google Advertising ID (GAID) Deleted or Zeroed",
+      "description": "If your Advertising ID has been deleted, deterministic device matching fails across most mobile measurement partners.",
+      "remediation_steps": [
+        "Open Google Settings > Ads.",
+        "Ensure an active Advertising ID is generated (do not reset mid-offer)."
+      ],
+      "deep_link": {
+        "primary_action": "com.google.android.gms.settings.ADS_PRIVACY",
+        "package_scoped": false,
+        "fallback_action": "android.settings.PRIVACY_SETTINGS"
+      }
+    }
+  ]
+}
