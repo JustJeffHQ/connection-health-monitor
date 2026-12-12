@@ -13,9 +13,6 @@ import androidx.compose.ui.unit.dp
 import com.justjeffhq.chm.core.model.DiagnosticCheck
 import com.justjeffhq.chm.core.model.DiagnosticReport
 import com.justjeffhq.chm.core.model.Status
-import com.justjeffhq.chm.core.model.DiagnosticCheck
-import com.justjeffhq.chm.core.model.DiagnosticReport
-import com.justjeffhq.chm.core.model.Status
 import com.justjeffhq.chm.watchdog.HandoffWatchCard
 
 @OptIn(ExperimentalMaterial3Api::class)
