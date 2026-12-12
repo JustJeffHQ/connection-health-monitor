@@ -3,16 +3,19 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
-<queries>
-    <package android:name="com.samsung.android.game.gamehome" />
-    <intent>
-        <action android:name="android.settings.MANAGE_DEFAULT_APPS_SETTINGS" />
-    </intent>
-    <intent>
-        <action android:name="com.google.android.gms.settings.ADS_PRIVACY" />
-    </intent>
-</queries>
+    <queries>
+        <package android:name="com.samsung.android.game.gamehome" />
+        <intent>
+            <action android:name="android.settings.MANAGE_DEFAULT_APPS_SETTINGS" />
+        </intent>
+        <intent>
+            <action android:name="com.google.android.gms.settings.ADS_PRIVACY" />
+        </intent>
+    </queries>
 
     <application
         android:allowBackup="false"
@@ -27,6 +30,15 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <service
+            android:name=".watchdog.HandoffWatchdogService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="User-triggered 60-second local diagnostic session monitoring RAM, network, and thermal stability during app install handoffs." />
+        </service>
     </application>
 
 </manifest>
