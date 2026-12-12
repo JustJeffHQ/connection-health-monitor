@@ -1,4 +1,4 @@
-package com.justjeffhq.connectionhealthmonitor.watchdog
+package com.justjeffhq.chm.watchdog
 
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
