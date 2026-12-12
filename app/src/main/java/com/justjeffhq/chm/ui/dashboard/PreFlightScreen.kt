@@ -38,7 +38,7 @@ fun PreFlightScreen(
             )
         }
     ) { innerPadding ->
-        LazyColumn(
+                LazyColumn(
             modifier = modifier
                 .fillMaxSize()
                 .padding(innerPadding)
@@ -48,10 +48,14 @@ fun PreFlightScreen(
             item {
                 OverallBanner(status = report.overallStatus)
             }
+            item {
+                HandoffWatchCard()
+            }
             items(report.checks, key = { it.id }) { check ->
                 DiagnosticCheckCard(check = check)
             }
             item { Spacer(modifier = Modifier.height(72.dp)) }
+
         }
     }
 }
