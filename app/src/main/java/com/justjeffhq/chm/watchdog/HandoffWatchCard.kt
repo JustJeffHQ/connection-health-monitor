@@ -1,4 +1,4 @@
-package com.justjeffhq.connectionhealthmonitor.watchdog
+package com.justjeffhq.chm.watchdog
 
 import android.Manifest
 import android.os.Build
