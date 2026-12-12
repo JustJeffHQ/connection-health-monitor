@@ -1,4 +1,4 @@
-package com.justjeffhq.connectionhealthmonitor.watchdog
+package com.justjeffhq.chm.watchdog
 
 enum class WatchCategory(val label: String) {
     MEMORY("Memory / LMK"),
