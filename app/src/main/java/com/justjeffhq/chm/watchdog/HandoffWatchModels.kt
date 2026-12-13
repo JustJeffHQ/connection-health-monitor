@@ -31,5 +31,8 @@ data class WatchdogUiState(
     val secondsRemaining: Int = 60,
     val config: WatchConfig = WatchConfig(),
     val events: List<WatchEvent> = emptyList(),
-    val completedNaturally: Boolean = false
+    val completedNaturally: Boolean = false,
+    val minFreeRamMb: Long? = null,
+    val endFreeRamMb: Long? = null
 )
+
