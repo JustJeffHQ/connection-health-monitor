@@ -20,12 +20,21 @@ object WatchdogRepository {
             secondsRemaining = config.durationSeconds,
             config = config,
             events = emptyList(),
-            completedNaturally = false
+            completedNaturally = false,
+            minFreeRamMb = null,
+            endFreeRamMb = null
         )
     }
 
     fun updateSecondsRemaining(seconds: Int) {
         _state.update { it.copy(secondsRemaining = seconds) }
+    }
+
+    fun recordMemorySample(availMb: Long) {
+        _state.update { current ->
+            val newMin = current.minFreeRamMb?.let { minOf(it, availMb) } ?: availMb
+            current.copy(minFreeRamMb = newMin, endFreeRamMb = availMb)
+        }
     }
 
     fun appendEvent(event: WatchEvent) {
@@ -46,6 +55,9 @@ object WatchdogRepository {
         val s = _state.value
         appendLine("=== 60s Handoff Watch Report ===")
         appendLine("Monitors: Mem=${s.config.trackMemory}, Net=${s.config.trackNetwork}, Therm=${s.config.trackThermals}")
+        if (s.config.trackMemory && s.minFreeRamMb != null && s.endFreeRamMb != null) {
+            appendLine("RAM Summary: Lowest=${s.minFreeRamMb} MB free | Ending=${s.endFreeRamMb} MB free")
+        }
         appendLine("Events logged: ${s.events.size}")
         appendLine("--------------------------------")
         if (s.events.isEmpty()) {
