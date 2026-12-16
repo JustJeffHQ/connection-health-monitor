@@ -1,5 +1,6 @@
 package com.justjeffhq.chm
 
+import com.justjeffhq.chm.*
 import android.app.ActivityManager
 import android.content.Context
 import android.net.ConnectivityManager
