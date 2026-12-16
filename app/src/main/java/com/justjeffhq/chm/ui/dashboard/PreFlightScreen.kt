@@ -1,141 +1,331 @@
-package com.justjeffhq.chm.ui.dashboard
+package com.justjeffhq.chm
 
+import android.app.ActivityManager
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.Build
+import android.os.PowerManager
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.justjeffhq.chm.core.model.DiagnosticCheck
-import com.justjeffhq.chm.core.model.DiagnosticReport
-import com.justjeffhq.chm.core.model.Status
-import com.justjeffhq.chm.watchdog.HandoffWatchCard
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
-@OptIn(ExperimentalMaterial3Api::class)
+data class PreFlightSnapshot(
+    val isProbing: Boolean = true,
+    val metrics: HealthMetrics? = null,
+    val evaluation: TierEvaluation? = null
+)
+
 @Composable
 fun PreFlightScreen(
-    report: DiagnosticReport,
-    onRunChecksClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text("Connection Health Monitor") }
-            )
-        },
-        floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = onRunChecksClick,
-                content = { Text("Run Pre-Flight Check") }
-            )
-        }
-    ) { innerPadding ->
-                LazyColumn(
-            modifier = modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            item {
-                OverallBanner(status = report.overallStatus)
-            }
-            item {
-                HandoffWatchCard()
-            }
-            items(report.checks, key = { it.id }) { check ->
-                DiagnosticCheckCard(check = check)
-            }
-            item { Spacer(modifier = Modifier.height(72.dp)) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var snapshot by remember { mutableStateOf(PreFlightSnapshot(isProbing = true)) }
 
+    suspend fun runPreFlightCheck() {
+        snapshot = snapshot.copy(isProbing = true)
+        val newSnapshot = collectPreFlightSnapshot(context)
+        snapshot = newSnapshot
+    }
+
+    // Run automatic burst check when screen opens
+    LaunchedEffect(Unit) {
+        runPreFlightCheck()
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        // 1. Static Pre-Launch Verdict Banner (Ultra Blue -> Red)
+        OverallBanner(
+            snapshot = snapshot,
+            onRefresh = {
+                scope.launch { runPreFlightCheck() }
+            }
+        )
+
+        // 2. Quick Telemetry Breakdown Pills (Ping/Jitter, RAM Headroom, Thermals)
+        snapshot.metrics?.let { m ->
+            PreFlightMetricsRow(
+                metrics = m,
+                evaluation = snapshot.evaluation
+            )
         }
+
+        // 3. 60s Handoff Watchdog Card
+        HandoffWatchCard()
     }
 }
 
 @Composable
-private fun OverallBanner(status: Status) {
-    val (label, containerColor) = when (status) {
-        Status.PASS -> "READY FOR INSTALL HANDOFF" to Color(0xFF1B5E20)
-        Status.WARN -> "MINOR FRICTION DETECTED" to Color(0xFFE65100)
-        Status.FAIL -> "HIGH RISK: FIX BEFORE CLICKING" to Color(0xFFB71C1C)
+fun OverallBanner(
+    snapshot: PreFlightSnapshot,
+    onRefresh: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val eval = snapshot.evaluation
+    val tier = eval?.overallTier
+    val isUltraBlue = tier == StabilityTier.ULTRA_BLUE
+
+    val accentColor = tier?.let { Color(it.accentHex) } ?: MaterialTheme.colorScheme.primary
+    val containerColor = when {
+        isUltraBlue -> Color(0xFF071B29)
+        tier != null -> Color(tier.containerHex)
+        else -> MaterialTheme.colorScheme.surfaceContainerHigh
     }
 
     Card(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = containerColor),
-        modifier = Modifier.fillMaxWidth()
+        border = BorderStroke(
+            width = if (isUltraBlue) 2.dp else 1.dp,
+            color = if (isUltraBlue) accentColor else accentColor.copy(alpha = 0.65f)
+        )
     ) {
-        Box(
-            modifier = Modifier.padding(16.dp),
-            contentAlignment = Alignment.CenterStart
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text(
-                text = label,
-                color = Color.White,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
-            )
-        }
-    }
-}
-
-@Composable
-private fun DiagnosticCheckCard(check: DiagnosticCheck) {
-    val badgeColor = when (check.status) {
-        Status.PASS -> Color(0xFF2E7D32)
-        Status.WARN -> Color(0xFFEF6C00)
-        Status.FAIL -> Color(0xFFC62828)
-    }
-
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = check.category.uppercase(),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Surface(
-                    color = badgeColor,
-                    shape = MaterialTheme.shapes.small
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(accentColor)
+                    )
+                    Text(
+                        text = when {
+                            snapshot.isProbing && tier == null -> "PROBING DEVICE..."
+                            isUltraBlue -> "ULTRA BLUE — ROCK-SOLID"
+                            tier != null -> "${tier.badge} — ${tier.title.uppercase()}"
+                            else -> "CHECKING..."
+                        },
+                        color = accentColor,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 0.6.sp
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = onRefresh,
+                    enabled = !snapshot.isProbing,
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    border = BorderStroke(1.dp, accentColor.copy(alpha = 0.6f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = accentColor)
                 ) {
                     Text(
-                        text = check.status.name,
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        text = if (snapshot.isProbing) "Testing..." else "Re-Check",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
                     )
                 }
             }
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = check.title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = check.summary,
-                style = MaterialTheme.typography.bodyMedium
-            )
-            check.remediationAction?.let { action ->
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "Fix: $action",
-                    style = MaterialTheme.typography.bodySmall,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.tertiary
+
+            if (snapshot.isProbing && eval == null) {
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(CircleShape),
+                    color = accentColor
                 )
+                Text(
+                    text = "Running 4-packet TCP burst probe, RAM headroom & thermal check...",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else if (eval != null && tier != null) {
+                Text(
+                    text = tier.subtitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (isUltraBlue) Color(0xFFE1F5FE) else MaterialTheme.colorScheme.onSurface
+                )
+
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color.Black.copy(alpha = 0.25f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = eval.limitingReason,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        fontSize = 12.sp,
+                        color = if (isUltraBlue) Color(0xFFB3E5FC) else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
         }
     }
 }
+
+@Composable
+private fun PreFlightMetricsRow(
+    metrics: HealthMetrics,
+    evaluation: TierEvaluation?
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        // Network Card
+        val netValue = when {
+            !metrics.isConnected -> "Offline"
+            metrics.pingMs == null || metrics.pingMs < 0L -> "Timeout"
+            metrics.jitterMs != null -> "${metrics.pingMs}ms (±${metrics.jitterMs}ms)"
+            else -> "${metrics.pingMs}ms"
+        }
+        MetricMiniTile(
+            label = "Net Burst",
+            value = netValue,
+            tier = evaluation?.networkTier,
+            modifier = Modifier.weight(1f)
+        )
+
+        // Memory Headroom Card
+        val memValue = metrics.ramHeadroomMb?.let { "+${it} MB" } ?: "N/A"
+        MetricMiniTile(
+            label = "RAM Headroom",
+            value = memValue,
+            tier = evaluation?.memoryTier,
+            modifier = Modifier.weight(1f)
+        )
+
+        // Thermal Card
+        val thermValue = when (metrics.thermalStatus) {
+            PowerManager.THERMAL_STATUS_NONE -> "Cool"
+            PowerManager.THERMAL_STATUS_LIGHT -> "Light"
+            PowerManager.THERMAL_STATUS_MODERATE -> "Moderate"
+            null -> "N/A"
+            else -> "Throttling"
+        }
+        MetricMiniTile(
+            label = "Thermals",
+            value = thermValue,
+            tier = evaluation?.thermalTier,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+private fun MetricMiniTile(
+    label: String,
+    value: String,
+    tier: StabilityTier?,
+    modifier: Modifier = Modifier
+) {
+    val accent = tier?.let { Color(it.accentHex) } ?: MaterialTheme.colorScheme.outline
+    val bg = tier?.let { Color(it.containerHex).copy(alpha = 0.65f) }
+        ?: MaterialTheme.colorScheme.surfaceContainerLow
+
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(12.dp),
+        color = bg,
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.45f))
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = label,
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = value,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                color = accent
+            )
+        }
+    }
+}
+
+private suspend fun collectPreFlightSnapshot(context: Context): PreFlightSnapshot =
+    withContext(Dispatchers.Default) {
+        // 1. RAM & System LMK Threshold
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val memInfo = ActivityManager.MemoryInfo()
+        am.getMemoryInfo(memInfo)
+        val availMemMb = memInfo.availMem / (1024L * 1024L)
+        val lmkThresholdMb = memInfo.threshold / (1024L * 1024L)
+
+        // 2. Connectivity & 4-Sample Burst Latency/Jitter
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val network = cm.activeNetwork
+        val caps = network?.let { cm.getNetworkCapabilities(it) }
+        val isConnected = caps != null &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+
+        val burstResult = if (isConnected) {
+            LatencyProber.measureBurstLatency(samples = 4)
+        } else {
+            null
+        }
+
+        // 3. Thermal Status (Android 10+ / API 29+)
+        val thermalStatus = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+            pm.currentThermalStatus
+        } else {
+            PowerManager.THERMAL_STATUS_NONE
+        }
+
+        val metrics = HealthMetrics(
+            isConnected = isConnected,
+            pingMs = burstResult?.pingMs ?: if (isConnected) -1L else null,
+            jitterMs = burstResult?.jitterMs,
+            packetLossPct = burstResult?.packetLossPct ?: if (isConnected) 100 else 0,
+            availMemMb = availMemMb,
+            lmkThresholdMb = lmkThresholdMb,
+            thermalStatus = thermalStatus
+        )
+
+        val evaluation = StabilityEvaluator.evaluate(metrics)
+
+        PreFlightSnapshot(
+            isProbing = false,
+            metrics = metrics,
+            evaluation = evaluation
+        )
+    }
