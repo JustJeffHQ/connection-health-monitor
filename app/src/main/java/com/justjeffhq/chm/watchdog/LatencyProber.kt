@@ -5,74 +5,154 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.net.InetSocketAddress
 import java.net.Socket
+import kotlin.math.abs
 import kotlin.math.roundToLong
 
 data class PingResult(
-    val pingMs: Long,         // -1L if unreachable or timed out
+    val pingMs: Long,
+    val jitterMs: Long?,
+    val packetLossPct: Int,
     val hostUsed: String,
     val isTimeout: Boolean
 )
 
+class LatencyWindowTracker(private val maxWindowSamples: Int = 60) {
+
+    private val lock = Any()
+    private val history = ArrayDeque<Long>(maxWindowSamples)
+    private var lastValidPingMs: Long? = null
+    private var smoothedJitter: Double = 0.0
+    private var validSampleCount: Int = 0
+
+    fun reset() = synchronized(lock) {
+        history.clear()
+        lastValidPingMs = null
+        smoothedJitter = 0.0
+        validSampleCount = 0
+    }
+
+    fun recordSample(pingMs: Long, hostUsed: String): PingResult = synchronized(lock) {
+        if (history.size >= maxWindowSamples) {
+            history.removeFirst()
+        }
+        history.addLast(pingMs)
+
+        val totalSamples = history.size
+        val failedSamples = history.count { it < 0L }
+        val lossPct = if (totalSamples > 0) {
+            ((failedSamples * 100.0) / totalSamples).roundToLong().toInt()
+        } else {
+            0
+        }
+
+        if (pingMs < 0L) {
+            return PingResult(
+                pingMs = -1L,
+                jitterMs = if (validSampleCount >= 2) smoothedJitter.roundToLong() else null,
+                packetLossPct = lossPct,
+                hostUsed = hostUsed,
+                isTimeout = true
+            )
+        }
+
+        val prev = lastValidPingMs
+        if (prev != null) {
+            val delta = abs(pingMs - prev).toDouble()
+            smoothedJitter = if (validSampleCount == 1) {
+                delta
+            } else {
+                smoothedJitter + (delta - smoothedJitter) / 4.0
+            }
+        }
+
+        lastValidPingMs = pingMs
+        validSampleCount++
+
+        return PingResult(
+            pingMs = pingMs,
+            jitterMs = if (validSampleCount >= 2) smoothedJitter.roundToLong() else null,
+            packetLossPct = lossPct,
+            hostUsed = hostUsed,
+            isTimeout = false
+        )
+    }
+}
+
 object LatencyProber {
 
-    // Anycast edge endpoints with low global RTT and high uptime
     private val DEFAULT_ENDPOINTS = listOf(
-        "1.1.1.1" to 443,     // Cloudflare Anycast
-        "8.8.8.8" to 443      // Google Public DNS Anycast
+        "1.1.1.1" to 443,
+        "8.8.8.8" to 443
     )
 
     private const val CONNECT_TIMEOUT_MS = 1_500
 
-    /**
-     * Measures pure TCP SYN -> SYN-ACK round-trip latency in milliseconds.
-     * Uses SystemClock.elapsedRealtime() so device sleep/NTP clock shifts cannot skew RTT.
-     */
     suspend fun measureTcpLatency(
+        tracker: LatencyWindowTracker? = null,
         endpoints: List<Pair<String, Int>> = DEFAULT_ENDPOINTS,
         timeoutMs: Int = CONNECT_TIMEOUT_MS
     ): PingResult = withContext(Dispatchers.IO) {
         for ((host, port) in endpoints) {
             val rtt = singleTcpHandshake(host, port, timeoutMs)
             if (rtt >= 0L) {
-                return@withContext PingResult(
-                    pingMs = rtt,
-                    hostUsed = host,
-                    isTimeout = false
-                )
+                return@withContext tracker?.recordSample(rtt, host)
+                    ?: PingResult(
+                        pingMs = rtt,
+                        jitterMs = null,
+                        packetLossPct = 0,
+                        hostUsed = host,
+                        isTimeout = false
+                    )
             }
         }
 
-        PingResult(
-            pingMs = -1L,
-            hostUsed = endpoints.firstOrNull()?.first ?: "unknown",
-            isTimeout = true
-        )
+        val fallbackHost = endpoints.firstOrNull()?.first ?: "unknown"
+        tracker?.recordSample(-1L, fallbackHost)
+            ?: PingResult(
+                pingMs = -1L,
+                jitterMs = null,
+                packetLossPct = 100,
+                hostUsed = fallbackHost,
+                isTimeout = true
+            )
     }
 
-    /**
-     * Takes [samples] consecutive TCP handshakes and returns the median RTT.
-     * Good for pre-flight checks to filter out a single cellular radio wake-up spike.
-     */
-    suspend fun measureMedianLatency(
-        samples: Int = 3,
+    suspend fun measureBurstLatency(
+        samples: Int = 4,
         host: String = "1.1.1.1",
         port: Int = 443,
         timeoutMs: Int = CONNECT_TIMEOUT_MS
     ): PingResult = withContext(Dispatchers.IO) {
+        val burstTracker = LatencyWindowTracker(maxWindowSamples = samples)
         val validRtts = mutableListOf<Long>()
+        var lastResult: PingResult? = null
 
-        repeat(samples.coerceIn(1, 5)) {
+        repeat(samples.coerceIn(2, 6)) {
             val rtt = singleTcpHandshake(host, port, timeoutMs)
             if (rtt >= 0L) validRtts.add(rtt)
+            lastResult = burstTracker.recordSample(rtt, host)
         }
 
         if (validRtts.isEmpty()) {
-            return@withContext PingResult(pingMs = -1L, hostUsed = host, isTimeout = true)
+            return@withContext PingResult(
+                pingMs = -1L,
+                jitterMs = null,
+                packetLossPct = 100,
+                hostUsed = host,
+                isTimeout = true
+            )
         }
 
         validRtts.sort()
         val median = validRtts[validRtts.size / 2]
-        PingResult(pingMs = median, hostUsed = host, isTimeout = false)
+
+        PingResult(
+            pingMs = median,
+            jitterMs = lastResult?.jitterMs,
+            packetLossPct = lastResult?.packetLossPct ?: 0,
+            hostUsed = host,
+            isTimeout = false
+        )
     }
 
     private fun singleTcpHandshake(host: String, port: Int, timeoutMs: Int): Long {
@@ -89,7 +169,6 @@ object LatencyProber {
             try {
                 socket.close()
             } catch (_: Exception) {
-                // Ignore close errors
             }
         }
     }
