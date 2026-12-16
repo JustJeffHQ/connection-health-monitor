@@ -20,7 +20,7 @@ enum class StabilityTier(
         badge = "ULTRA BLUE",
         title = "Rock-Solid",
         subtitle = "Zero-drop headroom for traders, gamers & critical handoffs",
-        accentHex = 0xFF00B0FF,    // Electric Ultra Blue
+        accentHex = 0xFF00B0FF,
         containerHex = 0xFF0A2538
     ),
     GREEN(
@@ -28,7 +28,7 @@ enum class StabilityTier(
         badge = "GREEN",
         title = "Optimal",
         subtitle = "Strong stability for gaming, offerwalls & smooth launches",
-        accentHex = 0xFF00E676,    // Crisp Emerald Green
+        accentHex = 0xFF00E676,
         containerHex = 0xFF0D2B1D
     ),
     ORANGE(
@@ -36,7 +36,7 @@ enum class StabilityTier(
         badge = "ORANGE",
         title = "Manageable",
         subtitle = "Okay for everyday use — close heavy background apps first",
-        accentHex = 0xFFFF9100,    // Amber Orange
+        accentHex = 0xFFFF9100,
         containerHex = 0xFF332008
     ),
     RED(
@@ -44,27 +44,24 @@ enum class StabilityTier(
         badge = "RED",
         title = "Danger Zone",
         subtitle = "Do not launch — high risk of LMK kill, lag spike, or timeout",
-        accentHex = 0xFFFF1744,    // Alert Red
+        accentHex = 0xFFFF1744,
         containerHex = 0xFF360B14
     );
 
     companion object {
-        /** Returns whichever tier is worse (higher rank). */
         fun worstOf(vararg tiers: StabilityTier): StabilityTier =
             tiers.maxByOrNull { it.rank } ?: RED
     }
 }
 
-/**
- * Snapshot of raw telemetry inputs for a single watchdog tick.
- * Null values indicate that monitor toggle is disabled (e.g. Mem=false).
- */
 data class HealthMetrics(
     val isConnected: Boolean = true,
-    val pingMs: Long? = null,            // null if Net monitor is off or ping failed
-    val availMemMb: Long? = null,        // null if Mem monitor is off
-    val lmkThresholdMb: Long = 127L,     // Dynamic Android ActivityManager.MemoryInfo.threshold
-    val thermalStatus: Int? = null       // PowerManager.THERMAL_STATUS_*; null if Therm is off
+    val pingMs: Long? = null,
+    val jitterMs: Long? = null,
+    val packetLossPct: Int = 0,
+    val availMemMb: Long? = null,
+    val lmkThresholdMb: Long = 127L,
+    val thermalStatus: Int? = null
 ) {
     val ramHeadroomMb: Long?
         get() = availMemMb?.minus(lmkThresholdMb)
@@ -75,23 +72,26 @@ data class TierEvaluation(
     val networkTier: StabilityTier?,
     val memoryTier: StabilityTier?,
     val thermalTier: StabilityTier?,
-    val limitingReason: String           // Explains why the device isn't Ultra Blue (or confirms it is)
+    val limitingReason: String
 )
 
 object StabilityEvaluator {
 
-    // Network latency thresholds (ms)
     private const val PING_ULTRA_BLUE_MAX_MS = 45L
     private const val PING_GREEN_MAX_MS = 90L
     private const val PING_ORANGE_MAX_MS = 160L
 
-    // RAM headroom above LMK cliff (MB)
     private const val HEADROOM_ULTRA_BLUE_MIN_MB = 800L
     private const val HEADROOM_GREEN_MIN_MB = 450L
     private const val HEADROOM_ORANGE_MIN_MB = 150L
 
     fun evaluate(metrics: HealthMetrics): TierEvaluation {
-        val netTier = evaluateNetwork(metrics.isConnected, metrics.pingMs)
+        val netTier = evaluateNetwork(
+            isConnected = metrics.isConnected,
+            pingMs = metrics.pingMs,
+            jitterMs = metrics.jitterMs,
+            packetLossPct = metrics.packetLossPct
+        )
         val memTier = evaluateMemory(metrics.ramHeadroomMb)
         val thermTier = evaluateThermals(metrics.thermalStatus)
 
@@ -113,21 +113,43 @@ object StabilityEvaluator {
         )
     }
 
-    private fun evaluateNetwork(isConnected: Boolean, pingMs: Long?): StabilityTier? {
+    private fun evaluateNetwork(
+        isConnected: Boolean,
+        pingMs: Long?,
+        jitterMs: Long?,
+        packetLossPct: Int
+    ): StabilityTier? {
         if (!isConnected) return StabilityTier.RED
-        if (pingMs == null) return null // Net monitor disabled
+        if (pingMs == null) return null
 
-        return when {
-            pingMs < 0L -> StabilityTier.RED // Ping timeout / packet loss
+        val pingTier = when {
+            pingMs < 0L -> StabilityTier.RED
             pingMs <= PING_ULTRA_BLUE_MAX_MS -> StabilityTier.ULTRA_BLUE
             pingMs <= PING_GREEN_MAX_MS -> StabilityTier.GREEN
             pingMs <= PING_ORANGE_MAX_MS -> StabilityTier.ORANGE
             else -> StabilityTier.RED
         }
+
+        val jitterTier = when {
+            jitterMs == null -> StabilityTier.ULTRA_BLUE
+            jitterMs <= 12L -> StabilityTier.ULTRA_BLUE
+            jitterMs <= 25L -> StabilityTier.GREEN
+            jitterMs <= 50L -> StabilityTier.ORANGE
+            else -> StabilityTier.RED
+        }
+
+        val lossTier = when {
+            packetLossPct == 0 -> StabilityTier.ULTRA_BLUE
+            packetLossPct <= 2 -> StabilityTier.GREEN
+            packetLossPct <= 5 -> StabilityTier.ORANGE
+            else -> StabilityTier.RED
+        }
+
+        return StabilityTier.worstOf(pingTier, jitterTier, lossTier)
     }
 
     private fun evaluateMemory(headroomMb: Long?): StabilityTier? {
-        if (headroomMb == null) return null // Mem monitor disabled
+        if (headroomMb == null) return null
 
         return when {
             headroomMb >= HEADROOM_ULTRA_BLUE_MIN_MB -> StabilityTier.ULTRA_BLUE
@@ -138,7 +160,7 @@ object StabilityEvaluator {
     }
 
     private fun evaluateThermals(thermalStatus: Int?): StabilityTier? {
-        if (thermalStatus == null) return null // Therm monitor disabled
+        if (thermalStatus == null) return null
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return StabilityTier.ULTRA_BLUE
 
         return when (thermalStatus) {
@@ -163,6 +185,7 @@ object StabilityEvaluator {
         if (overall == StabilityTier.ULTRA_BLUE) {
             val parts = buildList {
                 m.pingMs?.let { add("${it}ms ping") }
+                m.jitterMs?.let { add("${it}ms jitter") }
                 m.ramHeadroomMb?.let { add("+${it}MB RAM headroom") }
                 if (m.thermalStatus != null) add("cool thermals")
             }
@@ -174,7 +197,12 @@ object StabilityEvaluator {
             if (!m.isConnected) {
                 add("Network offline")
             } else if (netTier == overall && m.pingMs != null) {
-                add(if (m.pingMs < 0) "Ping timeout" else "Latency ${m.pingMs}ms")
+                when {
+                    m.pingMs < 0 -> add("Ping timeout")
+                    m.packetLossPct > 0 -> add("Packet loss ${m.packetLossPct}%")
+                    m.jitterMs != null && m.jitterMs > 12L -> add("Jitter ${m.jitterMs}ms")
+                    else -> add("Latency ${m.pingMs}ms")
+                }
             }
 
             if (memTier == overall && m.ramHeadroomMb != null) {
